@@ -10,6 +10,10 @@ if 'access_token' not in st.session_state:
     st.session_state.access_token = None
 if 'agenda_generada' not in st.session_state:
     st.session_state.agenda_generada = None
+if 'total_h' not in st.session_state:
+    st.session_state.total_h = 0.0
+if 'turnos_pronosticos' not in st.session_state:
+    st.session_state.turnos_pronosticos = []
 
 CLIENT_ID = st.secrets["google_auth"]["client_id"]
 CLIENT_SECRET = st.secrets["google_auth"]["client_secret"]
@@ -33,6 +37,19 @@ def exchange_code_for_token(code):
     }
     return requests.post(token_url, data=data).json()
 
+def calcular_horas(horario_str):
+    """Calcula la duración exacta en horas desde 'HH:MM-HH:MM'."""
+    try:
+        ini_str, fin_str = horario_str.strip().split("-")
+        fmt = "%H:%M"
+        t_ini = datetime.strptime(ini_str.strip(), fmt)
+        t_fin = datetime.strptime(fin_str.strip(), fmt)
+        if t_fin <= t_ini:
+            t_fin += timedelta(days=1)
+        return (t_fin - t_ini).total_seconds() / 3600.0
+    except Exception:
+        return 0.0
+
 # --- LOGUEO ---
 if st.session_state.access_token is None:
     if "code" in st.query_params:
@@ -46,55 +63,96 @@ if st.session_state.access_token is None:
     st.stop()
 
 # --- INTERFAZ ---
-st.title("🔄 Generador de Rotaciones Personalizadas")
+st.title("🔄 Generador de Rotaciones y Pronósticos")
 st.success("✅ Conectado")
 
 col1, col2 = st.columns([1, 1.2])
 
 with col1:
-    st.subheader("1. Configurar Ciclo")
-    # Usamos una clave única para que Streamlit no lo resetee al hoy
-    fecha_inicio = st.date_input("¿Qué día inicia la rotación?", value=datetime.now(), key="fecha_fija")
-    dias_a_proyectar = st.number_input("¿Cuántos días generar?", value=30, min_value=1)
-    
-    patron_input = st.text_input("Patrón (ej: MMTTFF)", "MMTTFF")
-    patron = patron_input.upper().replace(" ", "").replace(",", "")
+    modo = st.radio(
+        "Seleccioná el tipo de carga:",
+        ["Rotación por Ciclo", "Turnos de Pronósticos"],
+        horizontal=True
+    )
 
-    st.subheader("2. Horarios")
-    h_m = st.text_input("Mañana (M)", "07:00-15:00")
-    h_t = st.text_input("Tarde (T)", "15:00-23:00")
-    h_n = st.text_input("Noche (N)", "23:00-07:00")
-
-    if st.button("⚡ Generar Vista Previa", type="secondary", use_container_width=True):
-        lista_final = []
-        total_horas = 0
+    if modo == "Rotación por Ciclo":
+        st.subheader("1. Configurar Ciclo")
+        fecha_inicio = st.date_input("¿Qué día inicia la rotación?", value=datetime.now(), key="fecha_fija")
+        dias_a_proyectar = st.number_input("¿Cuántos días generar?", value=30, min_value=1)
         
-        for i in range(dias_a_proyectar):
-            # Calculamos la fecha sumando días a la FECHA DE INICIO elegida
-            fecha_actual = fecha_inicio + timedelta(days=i)
-            letra = patron[i % len(patron)]
+        patron_input = st.text_input("Patrón (ej: MMTTFF)", "MMTTFF")
+        patron = patron_input.upper().replace(" ", "").replace(",", "")
+
+        st.subheader("2. Horarios")
+        h_m = st.text_input("Mañana (M)", "06:30-13:30")
+        h_t = st.text_input("Tarde (T)", "13:30-21:00")
+        h_n = st.text_input("Noche (N)", "23:00-07:00")
+
+        if st.button("⚡ Generar Vista Previa", type="secondary", use_container_width=True):
+            lista_final = []
+            total_horas = 0.0
             
-            info_dia = {
-                "Fecha": fecha_actual.strftime("%Y-%m-%d"),
-                "Día": fecha_actual.strftime("%d/%m"),
-                "Turno": "Franco" if letra == 'F' else "Vacaciones" if letra == 'V' else f"Turno {letra}",
-                "Horario": "---",
-                "Subir": False
-            }
+            for i in range(dias_a_proyectar):
+                fecha_actual = fecha_inicio + timedelta(days=i)
+                letra = patron[i % len(patron)]
+                
+                info_dia = {
+                    "Fecha": fecha_actual.strftime("%Y-%m-%d"),
+                    "Día": fecha_actual.strftime("%d/%m"),
+                    "Turno": "Franco" if letra == 'F' else "Vacaciones" if letra == 'V' else f"Turno {letra}",
+                    "Horario": "---",
+                    "Subir": False
+                }
 
-            if letra in ['M', 'T', 'N']:
-                horario = h_m if letra == 'M' else h_t if letra == 'T' else h_n
-                info_dia["Horario"] = horario
-                info_dia["Subir"] = True
-                total_horas += 8
-            elif letra == 'V':
-                info_dia["Horario"] = "Todo el día"
-                info_dia["Subir"] = True
+                if letra in ['M', 'T', 'N']:
+                    horario = h_m if letra == 'M' else h_t if letra == 'T' else h_n
+                    info_dia["Horario"] = horario
+                    info_dia["Subir"] = True
+                    total_horas += calcular_horas(horario)
+                elif letra == 'V':
+                    info_dia["Horario"] = "Todo el día"
+                    info_dia["Subir"] = True
 
-            lista_final.append(info_dia)
-        
-        st.session_state.agenda_generada = lista_final
-        st.session_state.total_h = total_horas
+                lista_final.append(info_dia)
+            
+            st.session_state.agenda_generada = lista_final
+            st.session_state.total_h = total_horas
+
+    else:
+        st.subheader("1. Agregar Turnos de Pronósticos")
+        c_p1, c_p2 = st.columns(2)
+        with c_p1:
+            h_prono_m = st.text_input("Horario Mañana (Prono)", "06:00-15:00")
+        with c_p2:
+            h_prono_t = st.text_input("Horario Tarde (Prono)", "19:30-23:30")
+
+        st.divider()
+        fecha_prono = st.date_input("Seleccioná el día", value=datetime.now(), key="fecha_prono")
+        tipo_prono = st.radio("Turno de pronóstico", ["Mañana", "Tarde"], horizontal=True)
+
+        c_btn1, c_btn2 = st.columns(2)
+        with c_btn1:
+            if st.button("➕ Agregar Día", use_container_width=True):
+                horario_elegido = h_prono_m if tipo_prono == "Mañana" else h_prono_t
+                nuevo_item = {
+                    "Fecha": fecha_prono.strftime("%Y-%m-%d"),
+                    "Día": fecha_prono.strftime("%d/%m"),
+                    "Turno": f"Pronóstico {tipo_prono}",
+                    "Horario": horario_elegido,
+                    "Subir": True
+                }
+                st.session_state.turnos_pronosticos.append(nuevo_item)
+                # Ordenamos por fecha
+                st.session_state.turnos_pronosticos.sort(key=lambda x: x["Fecha"])
+                # Actualizamos la vista previa inmediatamente
+                st.session_state.agenda_generada = st.session_state.turnos_pronosticos
+                st.session_state.total_h = sum(calcular_horas(d["Horario"]) for d in st.session_state.turnos_pronosticos)
+        with c_btn2:
+            if st.button("🗑️ Limpiar Lista", use_container_width=True):
+                st.session_state.turnos_pronosticos = []
+                st.session_state.agenda_generada = None
+                st.session_state.total_h = 0.0
+                st.rerun()
 
 # --- VISTA PREVIA Y SUBIDA ---
 if st.session_state.agenda_generada:
@@ -103,15 +161,22 @@ if st.session_state.agenda_generada:
         df = pd.DataFrame(st.session_state.agenda_generada)
         
         def color_turnos(val):
-            if 'Turno M' in str(val): return 'background-color: #e3f2fd'
-            if 'Turno T' in str(val): return 'background-color: #fffde7'
-            if 'Turno N' in str(val): return 'background-color: #fff3e0'
-            if 'Franco' in str(val): return 'background-color: #fafafa; color: #9e9e9e'
-            if 'Vacaciones' in str(val): return 'background-color: #e8f5e9'
+            val_str = str(val)
+            if 'Turno M' in val_str: return 'background-color: #e3f2fd'
+            if 'Turno T' in val_str: return 'background-color: #fffde7'
+            if 'Turno N' in val_str: return 'background-color: #fff3e0'
+            if 'Pronóstico Mañana' in val_str: return 'background-color: #e0f7fa'
+            if 'Pronóstico Tarde' in val_str: return 'background-color: #f3e5f5'
+            if 'Franco' in val_str: return 'background-color: #fafafa; color: #9e9e9e'
+            if 'Vacaciones' in val_str: return 'background-color: #e8f5e9'
             return ''
 
-        st.dataframe(df.drop(columns=['Subir']).style.map(color_turnos, subset=['Turno']), use_container_width=True, height=450)
-        st.metric("Total Horas", f"{st.session_state.total_h} hs")
+        st.dataframe(
+            df.drop(columns=['Subir']).style.map(color_turnos, subset=['Turno']),
+            use_container_width=True,
+            height=450
+        )
+        st.metric("Total Horas", f"{st.session_state.total_h:.1f} hs")
 
         if st.button("🚀 SUBIR A GOOGLE CALENDAR", type="primary", use_container_width=True):
             headers = {"Authorization": f"Bearer {st.session_state.access_token}"}
@@ -126,16 +191,23 @@ if st.session_state.agenda_generada:
                                 "end": {"date": (datetime.strptime(dia["Fecha"], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")}
                             }
                         else:
-                            ini, fin = dia["Horario"].split("-")
+                            ini, fin = [x.strip() for x in dia["Horario"].split("-")]
+                            f_ini = datetime.strptime(f"{dia['Fecha']} {ini}", "%Y-%m-%d %H:%M")
+                            f_fin = datetime.strptime(f"{dia['Fecha']} {fin}", "%Y-%m-%d %H:%M")
+                            # Si el turno cruza la medianoche (ej. Turno N), sumamos 1 día al fin
+                            if f_fin <= f_ini:
+                                f_fin += timedelta(days=1)
+
                             body = {
                                 "summary": dia["Turno"],
-                                "start": {"dateTime": f"{dia['Fecha']}T{ini}:00", "timeZone": "America/Argentina/Catamarca"},
-                                "end": {"dateTime": f"{dia['Fecha']}T{fin}:00", "timeZone": "America/Argentina/Catamarca"}
+                                "start": {"dateTime": f_ini.strftime("%Y-%m-%dT%H:%M:00"), "timeZone": "America/Argentina/Catamarca"},
+                                "end": {"dateTime": f_fin.strftime("%Y-%m-%dT%H:%M:00"), "timeZone": "America/Argentina/Catamarca"}
                             }
                         
                         r = requests.post("https://www.googleapis.com/calendar/v3/calendars/primary/events", 
                                           json=body, headers=headers)
-                        if r.status_code == 200: exitos += 1
+                        if r.status_code == 200:
+                            exitos += 1
                 
                 st.balloons()
                 st.success(f"¡Listo! Se cargaron {exitos} eventos en tu calendario.")
