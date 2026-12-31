@@ -238,19 +238,4 @@ if st.session_state.agenda_generada:
                 return 'background-color: #fff3e0; color: #e65100'
             if 'Franco' in val_str:
                 return 'background-color: #fafafa; color: #9e9e9e'
-            if 'Vacaciones' in val_str:
-                return 'background-color: #e8f5e9; color: #1b5e20'
-            return ''
-
-        st.dataframe(
-            df.drop(columns=['Subir']).style.map(color_turnos, subset=['Turno']),
-            use_container_width=True,
-            height=450
-        )
-
-        # Métricas separadas para control rápido (blindadas con .get())
-        c_m1, c_m2, c_m3 = st.columns(3)
-        hs_rot = sum(
-            calcular_horas(d["Horario"])
-            for d in st.session_state.agenda_generada
-            if d.get("Tipo
+            if 'Vacaciones' in val_
