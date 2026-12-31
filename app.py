@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta
+import calendar
 import requests
 
 # --- CONFIGURACIÓN ---
@@ -12,8 +13,6 @@ if 'agenda_generada' not in st.session_state:
     st.session_state.agenda_generada = None
 if 'total_h' not in st.session_state:
     st.session_state.total_h = 0.0
-if 'turnos_pronosticos' not in st.session_state:
-    st.session_state.turnos_pronosticos = []
 
 CLIENT_ID = st.secrets["google_auth"]["client_id"]
 CLIENT_SECRET = st.secrets["google_auth"]["client_secret"]
@@ -119,40 +118,74 @@ with col1:
             st.session_state.total_h = total_horas
 
     else:
-        st.subheader("1. Agregar Turnos de Pronósticos")
+        st.subheader("1. Carga Masiva de Pronósticos")
         c_p1, c_p2 = st.columns(2)
         with c_p1:
-            h_prono_m = st.text_input("Horario Mañana (Prono)", "06:00-15:00")
+            h_prono_m = st.text_input("Horario Mañana (M)", "06:00-15:00")
         with c_p2:
-            h_prono_t = st.text_input("Horario Tarde (Prono)", "19:30-23:30")
+            h_prono_t = st.text_input("Horario Tarde (T)", "19:30-23:30")
 
         st.divider()
-        fecha_prono = st.date_input("Seleccioná el día", value=datetime.now(), key="fecha_prono")
-        tipo_prono = st.radio("Turno de pronóstico", ["Mañana", "Tarde"], horizontal=True)
+        hoy = datetime.now()
+        c_mes, c_anio = st.columns(2)
+        with c_mes:
+            meses = {
+                1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril",
+                5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto",
+                9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"
+            }
+            mes_sel = st.selectbox("Mes", list(meses.keys()), index=hoy.month - 1, format_func=lambda x: meses[x])
+        with c_anio:
+            anio_sel = st.number_input("Año", min_value=2024, max_value=2035, value=hoy.year, step=1)
 
-        c_btn1, c_btn2 = st.columns(2)
-        with c_btn1:
-            if st.button("➕ Agregar Día", use_container_width=True):
-                horario_elegido = h_prono_m if tipo_prono == "Mañana" else h_prono_t
-                nuevo_item = {
-                    "Fecha": fecha_prono.strftime("%Y-%m-%d"),
-                    "Día": fecha_prono.strftime("%d/%m"),
-                    "Turno": f"Pronóstico {tipo_prono}",
-                    "Horario": horario_elegido,
+        cant_dias = calendar.monthrange(int(anio_sel), int(mes_sel))[1]
+        opciones_dias = list(range(1, cant_dias + 1))
+
+        dias_m = st.multiselect(
+            f"🌅 Días de MAÑANA (M - {h_prono_m})",
+            options=opciones_dias,
+            placeholder="Seleccioná todos los días de mañana..."
+        )
+        dias_t = st.multiselect(
+            f"🌆 Días de TARDE (T - {h_prono_t})",
+            options=opciones_dias,
+            placeholder="Seleccioná todos los días de tarde..."
+        )
+
+        repetidos = set(dias_m).intersection(set(dias_t))
+        if repetidos:
+            st.warning(f"⚠️ Atencion: marcaste en ambos turnos los días: {sorted(list(repetidos))}")
+
+        if st.button("⚡ Generar Vista Previa de Pronósticos", type="secondary", use_container_width=True):
+            lista_prono = []
+            total_horas = 0.0
+
+            for d in sorted(dias_m):
+                f = datetime(int(anio_sel), int(mes_sel), d)
+                lista_prono.append({
+                    "Fecha": f.strftime("%Y-%m-%d"),
+                    "Día": f.strftime("%d/%m"),
+                    "Turno": "Pronóstico Mañana",
+                    "Horario": h_prono_m,
                     "Subir": True
-                }
-                st.session_state.turnos_pronosticos.append(nuevo_item)
-                # Ordenamos por fecha
-                st.session_state.turnos_pronosticos.sort(key=lambda x: x["Fecha"])
-                # Actualizamos la vista previa inmediatamente
-                st.session_state.agenda_generada = st.session_state.turnos_pronosticos
-                st.session_state.total_h = sum(calcular_horas(d["Horario"]) for d in st.session_state.turnos_pronosticos)
-        with c_btn2:
-            if st.button("🗑️ Limpiar Lista", use_container_width=True):
-                st.session_state.turnos_pronosticos = []
-                st.session_state.agenda_generada = None
-                st.session_state.total_h = 0.0
-                st.rerun()
+                })
+                total_horas += calcular_horas(h_prono_m)
+
+            for d in sorted(dias_t):
+                f = datetime(int(anio_sel), int(mes_sel), d)
+                lista_prono.append({
+                    "Fecha": f.strftime("%Y-%m-%d"),
+                    "Día": f.strftime("%d/%m"),
+                    "Turno": "Pronóstico Tarde",
+                    "Horario": h_prono_t,
+                    "Subir": True
+                })
+                total_horas += calcular_horas(h_prono_t)
+
+            # Ordenamos cronológicamente
+            lista_prono.sort(key=lambda x: (x["Fecha"], x["Horario"]))
+            st.session_state.agenda_generada = lista_prono
+            st.session_state.total_h = total_horas
 
 # --- VISTA PREVIA Y SUBIDA ---
 if st.session_state.agenda_generada:
@@ -194,7 +227,6 @@ if st.session_state.agenda_generada:
                             ini, fin = [x.strip() for x in dia["Horario"].split("-")]
                             f_ini = datetime.strptime(f"{dia['Fecha']} {ini}", "%Y-%m-%d %H:%M")
                             f_fin = datetime.strptime(f"{dia['Fecha']} {fin}", "%Y-%m-%d %H:%M")
-                            # Si el turno cruza la medianoche (ej. Turno N), sumamos 1 día al fin
                             if f_fin <= f_ini:
                                 f_fin += timedelta(days=1)
 
