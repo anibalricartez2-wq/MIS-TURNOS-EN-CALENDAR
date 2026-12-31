@@ -113,7 +113,7 @@ with col1:
         if st.button("➕ Sumar Rotación a la Vista Previa", type="secondary", use_container_width=True):
             # Reemplazamos solo los de rotación previos para evitar duplicar si tocás dos veces
             st.session_state.agenda_generada = [
-                d for d in st.session_state.agenda_generada if d["Tipo"] != "Rotación"
+                d for d in st.session_state.agenda_generada if d.get("Tipo") != "Rotación"
             ]
             for i in range(dias_a_proyectar):
                 fecha_actual = fecha_inicio + timedelta(days=i)
@@ -182,7 +182,7 @@ with col1:
         if st.button("➕ Sumar Pronósticos a la Vista Previa", type="secondary", use_container_width=True):
             # Reemplazamos solo los de pronósticos previos para evitar duplicados
             st.session_state.agenda_generada = [
-                d for d in st.session_state.agenda_generada if d["Tipo"] != "Pronóstico"
+                d for d in st.session_state.agenda_generada if d.get("Tipo") != "Pronóstico"
             ]
             for d in sorted(dias_m):
                 f = datetime(int(anio_sel), int(mes_sel), d)
@@ -248,46 +248,9 @@ if st.session_state.agenda_generada:
             height=450
         )
 
-        # Métricas separadas para control rápido
+        # Métricas separadas para control rápido (blindadas con .get())
         c_m1, c_m2, c_m3 = st.columns(3)
-        hs_rot = sum(calcular_horas(d["Horario"]) for d in st.session_state.agenda_generada if d["Tipo"] == "Rotación" and d["Horario"] not in ["---", "Todo el día"])
-        hs_prono = sum(calcular_horas(d["Horario"]) for d in st.session_state.agenda_generada if d["Tipo"] == "Pronóstico")
-        c_m1.metric("Horas Rotación", f"{hs_rot:.1f} hs")
-        c_m2.metric("Horas Pronóstico", f"{hs_prono:.1f} hs")
-        c_m3.metric("Total General", f"{st.session_state.total_h:.1f} hs")
-
-        if st.button("🚀 SUBIR TODO A GOOGLE CALENDAR", type="primary", use_container_width=True):
-            headers = {"Authorization": f"Bearer {st.session_state.access_token}"}
-            exitos = 0
-            with st.spinner("Subiendo..."):
-                for dia in st.session_state.agenda_generada:
-                    if dia["Subir"]:
-                        color_id = obtener_color_google(dia["Turno"])
-                        if "Vacaciones" in dia["Turno"]:
-                            body = {
-                                "summary": "🌴 VACACIONES",
-                                "colorId": color_id,
-                                "start": {"date": dia["Fecha"]},
-                                "end": {"date": (datetime.strptime(dia["Fecha"], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")}
-                            }
-                        else:
-                            ini, fin = [x.strip() for x in dia["Horario"].split("-")]
-                            f_ini = datetime.strptime(f"{dia['Fecha']} {ini}", "%Y-%m-%d %H:%M")
-                            f_fin = datetime.strptime(f"{dia['Fecha']} {fin}", "%Y-%m-%d %H:%M")
-                            if f_fin <= f_ini:
-                                f_fin += timedelta(days=1)
-
-                            body = {
-                                "summary": dia["Turno"],
-                                "colorId": color_id,
-                                "start": {"dateTime": f_ini.strftime("%Y-%m-%dT%H:%M:00"), "timeZone": "America/Argentina/Catamarca"},
-                                "end": {"dateTime": f_fin.strftime("%Y-%m-%dT%H:%M:00"), "timeZone": "America/Argentina/Catamarca"}
-                            }
-                        
-                        r = requests.post("https://www.googleapis.com/calendar/v3/calendars/primary/events", 
-                                          json=body, headers=headers)
-                        if r.status_code == 200:
-                            exitos += 1
-                
-                st.balloons()
-                st.success(f"¡Listo! Se cargaron {exitos} eventos en tu calendario.")
+        hs_rot = sum(
+            calcular_horas(d["Horario"])
+            for d in st.session_state.agenda_generada
+            if d.get("Tipo
